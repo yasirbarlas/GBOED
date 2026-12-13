@@ -24,5 +24,5 @@ lscpu
 seeds=($(seq 50 50 5000))
 for id in "${seeds[@]}"
 do
-   python3 pharmacokinetic.py --seed=$id --T=5 --N=10000 --M=100 --name="" --typs="gibbs-nmc" --inference="gibbs" --lengthscale=20.0 --variance=10.0 --num-acquisition=500 --assumed-epsilon-scale=0.01 --assumed-nu-scale=0.1 --w=0.2 --chosen-loss="score-matching-weighted" --misspecification="none" --actual-epsilon-scale=0.01 --actual-nu-scale=0.1 --c-imq=0.0 --b-use-expdecay=False --b-expdecay-imq=0.0
+   python3 ../pharmacokinetic.py --seed=$id --T=5 --N=10000 --M=100 --name="" --typs="gibbs-nmc" --inference="gibbs" --lengthscale=20.0 --variance=10.0 --num-acquisition=500 --assumed-epsilon-scale=0.01 --assumed-nu-scale=0.1 --w="default" --chosen-loss="score-matching-weighted" --misspecification="none" --actual-epsilon-scale=0.01 --actual-nu-scale=0.1 --c-imq=0.0 --b-use-expdecay=False --b-expdecay-imq=0.0 --proposal="model" --importance-weight=True --gibbs-kl-model-predictive=False
 done
