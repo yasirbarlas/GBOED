@@ -25,5 +25,5 @@ n=50
 seeds=($(seq 50 50 $((n*50))))
 for id in "${seeds[@]}"
 do
-   python3 ces.py --seed=$id --T=10 --N=10000 --M=100 --name="" --typs="gibbs-nmc" --inference="gibbs" --lengthscale=20.0 --variance=8.0 --num-acquisition=500 --observation-sd=0.05 --w=0.6 --chosen-loss="neg-log" --misspecification="none" --actual-observation-sd=0.05 --c-imq=0.0 --b-use-expdecay=False --b-expdecay-imq=0.0
+   python3 ../ces.py --seed=$id --T=10 --N=10000 --M=100 --name="" --typs="gibbs-nmc" --inference="gibbs" --lengthscale=20.0 --variance=8.0 --num-acquisition=500 --observation-sd=0.05 --w=0.6 --chosen-loss="neg-log" --misspecification="none" --actual-observation-sd=0.05 --c-imq=0.0 --b-use-expdecay=False --b-expdecay-imq=0.0 --proposal="model" --importance-weight=True --gibbs-kl-model-predictive=False
 done
