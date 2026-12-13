@@ -2,7 +2,7 @@ import torch
 import pyro
 from pyro.contrib.util import rexpand, rmv
 from pyro import poutine
-from utils.censored_sigmoid_normal import CensoredSigmoidNormal # used for CES only
+from censored_sigmoid_normal import CensoredSigmoidNormal # used for CES only
 
 def iqr(tensor, dim=None, keepdim=False):
     q75 = torch.quantile(tensor, 0.75, dim=dim, keepdim=keepdim, interpolation="midpoint")

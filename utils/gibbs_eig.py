@@ -20,6 +20,8 @@ def gibbs_nmc_eig(
     N=100,
     M=10,
     w=1.0,
+    use_importance_weight=True,
+    gibbs_kl_model_predictive=False,
 ):
     """
     Gibbs NMC for computing the expected information gain (EIG) of a design. No current support for
@@ -33,6 +35,20 @@ def gibbs_nmc_eig(
         N: Number of samples to draw from the model.
         M: Number of samples to draw from the model for the conditional probability.
         w: Weighting factor for the loss function.
+        use_importance_weight: If True (default), the Gibbs EIG of Theorem 4.5, with the
+            self-normalised importance weight pi_tilde(y | xi) / q(y | theta, xi).
+            If False, drop the importance weight and average the Gibbs-posterior
+            log-ratio uniformly over the N draws (Appendix C.3, Overstall et al., 2026).
+            This is only a consistent estimator of the C.3 quantity when the model
+            passed in is the statistical model itself (q = p(y | theta, xi)).
+        gibbs_kl_model_predictive: If True, use the utility u(xi, y) = KL(pi_G(theta | xi, y) || pi(theta))
+            and take its expectation under the model's predictive p(y | xi):
+                U(xi) = E_{p(y|xi)} E_{pi_G(theta|xi,y)} [ log pi_G(theta|xi,y) / pi(theta) ]
+                      = E_{p(y|xi)} [ E_{pi_G(theta|y)}[-w*loss(theta,y)] - log E_{pi(theta)}[exp(-w*loss(theta,y))] ].
+            y_n ~ p(y | xi) is drawn from the model; for each y_n the inner expectation under the
+            Gibbs posterior uses the M prior draws with self-normalised weights softmax(-w*loss).
+            No importance weight over the N draws is needed (use_importance_weight is ignored).
+            Use the model itself as the proposal (not student-t), so that y_n ~ p(y | xi).
     Returns:
         The expected information gain (EIG) of the design.
     """
@@ -51,26 +67,26 @@ def gibbs_nmc_eig(
     #theta_value = sum(trace.nodes[l]["value"] for l in target_labels)
     y_value = {l: trace.nodes[l]["value"] for l in observation_labels}
     theta_value = {l: trace.nodes[l]["value"] for l in target_labels}
-    trace.compute_log_prob()
-    # Compute log probability of the observed data
-    log_prob = sum(trace.nodes[l]["log_prob"] for l in observation_labels)
-    
     # Compute the loss for each sample
-    losses = -w * loss_fn(expanded_design, y_value, theta_value)
+    if not gibbs_kl_model_predictive:
+        losses = -w * loss_fn(expanded_design, y_value, theta_value)
 
-    # Create importance weights, normalising numerator and denominator
-    logsumexp_losses = torch.logsumexp(losses, dim=0)
-    numer = torch.exp(losses - logsumexp_losses)
+    if use_importance_weight and not gibbs_kl_model_predictive:
+        trace.compute_log_prob()
+        # Compute log probability of the observed data
+        log_prob = sum(trace.nodes[l]["log_prob"] for l in observation_labels)
 
-    sum_y_value = torch.sum(torch.exp(log_prob), dim=0)
-    denom = (torch.exp(log_prob) / sum_y_value).squeeze()
+        # Create importance weights, normalising numerator and denominator
+        logsumexp_losses = torch.logsumexp(losses, dim=0)
+        numer = torch.exp(losses - logsumexp_losses)
 
-    # Compute the importance weights and normalise overall fraction after normalising numerator and denominator
-    frac = (numer / denom)
-    fractionsum = torch.sum(frac, dim=0)
-    fraction = frac / fractionsum
+        sum_y_value = torch.sum(torch.exp(log_prob), dim=0)
+        denom = (torch.exp(log_prob) / sum_y_value).squeeze()
 
-    #print(fraction.shape, fractionsum.shape, numer.shape, denom.shape)
+        # Compute the importance weights and normalise overall fraction after normalising numerator and denominator
+        frac = (numer / denom)
+        fractionsum = torch.sum(frac, dim=0)
+        fraction = frac / fractionsum
 
     y_dict = {l: lexpand(trace.nodes[l]["value"], M) for l in observation_labels}
     # Resample M values of theta and compute conditional probabilities
@@ -95,7 +111,17 @@ def gibbs_nmc_eig(
     marginal_lp = torch.logsumexp(losses_ret, dim=0) - math.log(M)
 
     # Compute the final Gibbs EIG
-    final = (losses - marginal_lp) * fraction
+    if gibbs_kl_model_predictive:
+        # y_n ~ p(y | xi); E_{pi_G(theta|y_n)}[-w*loss] by self-normalised weights over the M prior draws,
+        # minus log Z(y_n), with Z(y_n) = E_pi[exp(-w*loss)] estimated by marginal_lp.
+        weights = torch.softmax(losses_ret, dim=0)
+        kl_terms = (weights * losses_ret).sum(0) - marginal_lp
+        final = kl_terms / kl_terms.shape[0]
+    elif use_importance_weight:
+        final = (losses - marginal_lp) * fraction
+    else:
+        # No importance weight: uniform average over the N draws from pi(theta) q(y | theta, xi)
+        final = (losses - marginal_lp) / losses.shape[0]
 
     # Warning if any of the final values are NaN or Inf
     warn_if_nan(final, "Gibbs EIG contains NaN values")
