@@ -690,7 +690,7 @@ if __name__ == "__main__":
     parser.add_argument("--w", default="1.0", type=str, help="Learning rate for posterior, or 'default' for nu/sqrt(2)")
     parser.add_argument("--N", type=int, default=10000, help="Number of samples for EIG estimation (N)")
     parser.add_argument("--M", type=int, default=100, help="Number of samples for EIG estimation (M)")
-    parser.add_argument("--chosen_loss", type=str, default="score-matching-weighted", help="Chosen loss function, 'neg-log', 'score-matching-default', or 'score-matching-weighted'")
+    parser.add_argument("--chosen-loss", type=str, default="score-matching-weighted", help="Chosen loss function, 'neg-log', 'score-matching-default', or 'score-matching-weighted'")
     parser.add_argument("--misspecification", default="none", type=str,
                         help="Choose from 'none', 'outlier', or 'error-dist'.")
     parser.add_argument("--actual-epsilon-scale", default=0.01, type=float)
