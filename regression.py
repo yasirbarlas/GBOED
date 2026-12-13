@@ -486,13 +486,6 @@ def run_experiment(random_s, noise_std=0.5, noise_dist=dist.Normal(0, 0.5), T=10
 
         pred_elbo_samples = compute_predictive_distribution(current_model, ls.unsqueeze(-1), num_samples=1000)
 
-        if inference == "bayesian":
-            elbo_loss = generalised_elbo
-        elif inference == "gibbs":
-            elbo_loss = generalised_elbo
-        else:
-            raise ValueError(f"Unknown inference type: {inference}. Choose from 'bayesian' or 'gibbs'.")
-
         conditioned_model = pyro.condition(model, {"y": ys})
         svi = SVI(conditioned_model,
                 guide,
