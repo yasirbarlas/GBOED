@@ -691,7 +691,7 @@ if __name__ == "__main__":
     parser.add_argument("--variance", nargs="?", default=8.0, type=float)
     parser.add_argument("--loglevel", default="info", type=str)
     parser.add_argument("--num-acquisition", default=100, type=int)
-    parser.add_argument("--observation-sd", default=0.005, type=float)
+    parser.add_argument("--observation-sd", default=0.05, type=float)
     parser.add_argument("--w", default=1.0, type=float, help="Learning rate for posterior")
     parser.add_argument("--proposal", type=str, default="model", choices=["model", "student-t"], help="Proposal for y in the Gibbs EIG: 'model' (assumed censored sigmoid-normal) or 'student-t' (censored sigmoid-Student-t, df=3)")
     parser.add_argument("--N", type=int, default=10000, help="Number of samples for EIG estimation (N)")
@@ -699,7 +699,7 @@ if __name__ == "__main__":
     parser.add_argument("--chosen-loss", default="neg-log", type=str, help="Only 'neg-log' works for this problem.")
     parser.add_argument("--misspecification", default="none", type=str,
                         help="Choose from 'none', 'outlier', or 'error-dist'.")
-    parser.add_argument("--actual-observation-sd", default=0.005, type=float)
+    parser.add_argument("--actual-observation-sd", default=0.05, type=float)
     parser.add_argument("--c-imq", default=0.0, type=float,
                         help="Input '0.0' for adaptive predictive variance (Laplante)." \
                         "Smaller values of c downweight observations faster.")
