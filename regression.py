@@ -262,7 +262,7 @@ def compute_mean_log_likelihood(predictive_samples, true_values, model, xi, num_
     return mean_log_likelihood.item()
 
 # Function to run the experiment for a given random seed
-def run_experiment(random_s, noise_std=0.5, noise_dist=dist.Normal(0, 0.5), T=10, N=100, M=10, w=1.0, chosen_loss="score-matching-default", misspecification="none", inference="bayesian", typ="nmc", c_imq=0.0, b_use_expdecay=False, b_expdecay_imq=0.0, proposal="model", use_importance_weight=True, gibbs_kl_model_predictive=False):
+def run_experiment(random_s, noise_std=0.5, noise_dist=dist.Normal(0, 0.5), T=10, N=100, M=10, w=1.0, chosen_loss="score-matching-default", misspecification="none", inference="bayesian", typs="nmc", c_imq=0.0, b_use_expdecay=False, b_expdecay_imq=0.0, proposal="model", use_importance_weight=True, gibbs_kl_model_predictive=False):
     w = noise_std / np.sqrt(2) if str(w) == "default" else float(w)
     prop_tag = "" if proposal == "model" else f"_prop{proposal}"
     if not use_importance_weight:
@@ -417,7 +417,7 @@ def run_experiment(random_s, noise_std=0.5, noise_dist=dist.Normal(0, 0.5), T=10
             else:
                 c_squared = get_c_exponential_decay(experiment, rate=b_expdecay_imq, q1=1.8, q2=0.2) ** 2
 
-        if typ == "nmc":
+        if typs == "nmc":
             # Standard Bayesian EIG
             eig = nmc_eig(
                 current_model,
@@ -432,7 +432,7 @@ def run_experiment(random_s, noise_std=0.5, noise_dist=dist.Normal(0, 0.5), T=10
             best_l = (int(best_l.item()))
             best_design = candidate_designs[best_l]
         
-        elif typ == "gibbs-nmc":
+        elif typs == "gibbs-nmc":
             if proposal == "model":
                 proposal_model = current_model
             elif proposal == "student-t":
@@ -456,12 +456,12 @@ def run_experiment(random_s, noise_std=0.5, noise_dist=dist.Normal(0, 0.5), T=10
             best_l = (int(best_l.item()))
             best_design = candidate_designs[best_l]
 
-        elif typ == "random":
+        elif typs == "random":
             # Random design selection
             best_design = candidate_designs[random.randint(0, candidate_designs.shape[0] - 1)]
 
         else:
-            raise ValueError(f"Unknown utility function: {typ}. Choose from 'nmc', 'gibbs-nmc', or 'random'.")
+            raise ValueError(f"Unknown utility function: {typs}. Choose from 'nmc', 'gibbs-nmc', or 'random'.")
 
         #print(eig, eig.shape)
 
@@ -569,7 +569,7 @@ if __name__ == "__main__":
     parser.add_argument("--chosen_loss", type=str, default="score-matching-weighted", help="Chosen loss function, 'neg-log', 'score-matching-default', or 'score-matching-weighted'")
     parser.add_argument("--misspecification", type=str, default="none", help="Type of model misspecification: 'none', 'outlier', 'laplace', or 'quadratic'")
     parser.add_argument("--inference", type=str, default="gibbs", help="Type of inference: 'bayesian' or 'gibbs'")
-    parser.add_argument("--typ", type=str, default="gibbs-nmc", help="Type of design selection: 'nmc', 'gibbs-nmc', or 'random'")
+    parser.add_argument("--typs", type=str, default="gibbs-nmc", help="Type of design selection: 'nmc', 'gibbs-nmc', or 'random'")
     parser.add_argument("--T", type=int, default=5, help="Number of experiments to run")
     parser.add_argument("--proposal", type=str, default="model", choices=["model", "student-t"], help="Proposal for y in the Gibbs EIG: 'model' (assumed Gaussian model) or 'student-t' (Student-t, df=3)")
     parser.add_argument("--c-imq", default=0.0, type=float,
@@ -595,7 +595,7 @@ if __name__ == "__main__":
         chosen_loss=args.chosen_loss,
         misspecification=args.misspecification,
         inference=args.inference,
-        typ=args.typ,
+        typs=args.typs,
         c_imq=args.c_imq,
         b_use_expdecay=args.b_use_expdecay,
         b_expdecay_imq=args.b_expdecay_imq,
