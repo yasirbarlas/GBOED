@@ -25,4 +25,4 @@ One can use generalised Bayesian inference for parameter inference, and any acqu
 
 ## Posterior Approximation
 
-Linear regression, Pharmacokinetics, and Constant Elasticity of Substitution all use generalised variational inference, which delivers fast and efficient inference. Location finding by default uses Markov Chain Monte Carlo (MCMC), since the posteriors are multimodal and variational inference becomes a poor approximator (this is shown empirically in our paper). We offer custom classes/functions for these. 
+Linear Regression, Pharmacokinetics, and Constant Elasticity of Substitution all use generalised variational inference, which delivers fast and efficient inference. Location Finding by default uses Markov Chain Monte Carlo (MCMC), since the posteriors are multimodal and variational inference becomes a poor approximator (this is shown empirically in our paper). We offer custom classes/functions for these. 
