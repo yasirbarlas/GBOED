@@ -601,7 +601,7 @@ def main(num_steps, num_parallel, experiment_name, typs, inference, seed, length
             svi = SVI(conditioned_model,
                     guide,
                     Adam({"lr": 0.005}),
-                    loss=elbo_loss)
+                    loss=generalised_elbo)
             num_iters = 10000
             for i in range(num_iters + 1):
                 elbo = svi.step(d_star_designs)
