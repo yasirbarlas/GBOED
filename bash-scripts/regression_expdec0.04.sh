@@ -24,5 +24,5 @@ lscpu
 seeds=($(seq 50 50 2500))
 for id in "${seeds[@]}"
 do
-   python3 ../regression.py --seed=$id --N=10000 --M=100 --noise_std=1.0 --w="default" --chosen_loss="score-matching-weighted" --T=10 --misspecification="none" --inference="gibbs" --typs="gibbs-nmc" --c-imq=0.0 --b-use-expdecay=True --b-expdecay-imq=0.04 --proposal="model" --importance-weight=True --gibbs-kl-model-predictive=False
+   python3 ../regression.py --seed=$id --N=10000 --M=100 --noise_std=1.0 --w="default" --chosen-loss="score-matching-weighted" --T=10 --misspecification="none" --inference="gibbs" --typs="gibbs-nmc" --c-imq=0.0 --b-use-expdecay=True --b-expdecay-imq=0.04 --proposal="model" --importance-weight=True --gibbs-kl-model-predictive=False
 done
