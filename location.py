@@ -12,6 +12,7 @@ import logging
 import numbers
 import random
 import copy
+import itertools
 
 import pyro
 import pyro.optim as optim
@@ -32,8 +33,8 @@ from pyro.infer.autoguide import AutoDiagonalNormal
 from pyro.distributions.transforms import SplineAutoregressive, SplineCoupling, AffineAutoregressive, Permute
 from pyro.nn import AutoRegressiveNN, DenseNN
 
-from utils.gibbs_eig import gibbs_nmc_eig
-from utils.loss_functions import score_matching_location
+from gibbs_eig import gibbs_nmc_eig
+from loss_functions import score_matching_location
 
 # Get device for PyTorch (GPU or CPU for training)
 # device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -71,7 +72,7 @@ def iqr(tensor, dim=None, keepdim=False):
 def get_c_exponential_decay(i, rate=0.3, q1=9, q2=1):
     return q1 * np.exp(-rate * i) + q2
     
-def compute_predictive_distribution(model, xi, num_samples=1000):
+def compute_predictive_distribution(model, xi, num_samples=1000, latents_out=None):
     """
     Computes the predictive distribution for a given model and design points.
 
@@ -85,10 +86,55 @@ def compute_predictive_distribution(model, xi, num_samples=1000):
     """
     expanded_design = lexpand(xi, num_samples)  # N copies of the model
     trace = poutine.trace(model).get_trace(expanded_design)
+    if latents_out is not None:
+        latents_out.update({n: site["value"].detach() for n, site in trace.nodes.items() if site["type"] == "sample" and n != "y"})
     return trace.nodes["y"]["value"]
 
     #predictive = Predictive(model, num_samples=num_samples)
     #return predictive(xi)["y"]
+
+def parameter_metrics(samples_by_site, true_by_site, levels=torch.linspace(0.1, 0.9, 9)):
+    xs, ts = [], []
+    for s, x in samples_by_site.items():
+        t = torch.as_tensor(true_by_site[s], dtype=x.dtype).reshape(-1)
+        xs.append(x.reshape(-1, t.numel()))
+        ts.append(t)
+    x, t = torch.cat(xs, dim=1), torch.cat(ts)
+    pit = (x < t).float().mean(0)
+    inside = ((pit - 0.5).abs().unsqueeze(0) <= levels.unsqueeze(1) / 2).float().mean(1)
+    return {
+        "param_rmse": ((x.mean(0) - t) ** 2).mean().sqrt().item(),
+        "param_cov": ((pit - 0.5).abs() <= 0.475).float().mean().item(),
+        "param_cal": (inside - levels).abs().mean().item(),
+        "param_sd": x.std(0).mean().item(),
+    }
+
+def all_metrics(latents, true_by_site):
+    return parameter_metrics({k: latents[k] for k in true_by_site}, true_by_site)
+
+def align_to_truth(x, t):
+    best_cost, best_x = None, None
+    for perm in itertools.permutations(range(t.shape[-2])):
+        xp = x[:, list(perm), :]
+        cost = ((xp - t) ** 2).sum(dim=(-1, -2))
+        if best_cost is None:
+            best_cost, best_x = cost, xp
+        else:
+            better = cost < best_cost
+            best_cost = torch.where(better, cost, best_cost)
+            best_x = torch.where(better.view(-1, 1, 1), xp, best_x)
+    return best_x
+
+def all_metrics_aligned(latents, true_by_site):
+    x = latents["theta"]
+    k, d = x.shape[-2:]
+    t = torch.as_tensor(true_by_site["theta"], dtype=x.dtype).reshape(k, d)
+    aligned = align_to_truth(x.reshape(-1, k, d), t)
+    return parameter_metrics({"theta": aligned.reshape(-1, k * d)}, {"theta": t})
+
+def metric_columns(extra_metrics):
+    keys = ["param_rmse", "param_cov", "param_cal", "param_sd"]
+    return ";".join(str([m[k] for m in extra_metrics]) for k in keys)
 
 def compute_rmse_predictive_vs_true(predictive_samples, true_values):
     """
@@ -226,7 +272,7 @@ def compute_mean_log_likelihood(true_values, model, xi, num_theta_samples=100):
 # TODO read from torch float spec
 epsilon = torch.tensor(2**-22)
 
-def make_location_model(empirical_prior, alpha, b, m, observation_sd, observation_label="y"):
+def make_location_model(empirical_prior, alpha, b, m, observation_sd, observation_label="y", df=None):
     def location_model(design):
         if is_bad(design):
             raise ArithmeticError("bad design, contains nan or inf")
@@ -244,7 +290,7 @@ def make_location_model(empirical_prior, alpha, b, m, observation_sd, observatio
             ratio = alpha / (m + distance)
             mu = b + ratio.sum(dim=-1, keepdims=True)
             #print("mu", mu.shape, mu)
-            emission_dist = dist.Normal(torch.log(mu), observation_sd).to_event(1)
+            emission_dist = (dist.Normal(torch.log(mu), observation_sd) if df is None else dist.StudentT(df, torch.log(mu), observation_sd)).to_event(1)
             y = pyro.sample(observation_label, emission_dist)
             return y
 
@@ -275,7 +321,19 @@ class EmpiricalPrior(dist.TorchDistribution):
     def log_prob(self, value):
         return torch.zeros(value.shape[:-len(self.event_shape)], device=value.device)
 
-def main(num_steps, num_parallel, experiment_name, typs, inference, seed, lengthscale, variance, num_acquisition, obs_sd, w, N, M, chosen_loss, misspecification, actual_observation_sd, c_imq, b_use_expdecay, b_expdecay_imq, k, d, loglevel):
+def main(num_steps, num_parallel, experiment_name, typs, inference, seed, lengthscale, variance, num_acquisition, obs_sd, w, N, M, chosen_loss, misspecification, actual_observation_sd, c_imq, b_use_expdecay, b_expdecay_imq, k, d, loglevel, proposal="model", use_importance_weight=True, gibbs_kl_model_predictive=False):
+    w = obs_sd / np.sqrt(2) if str(w) == "default" else float(w)
+    prop_tag = "" if proposal == "model" else f"_prop{proposal}"
+    if not use_importance_weight:
+        prop_tag += "_noIW"
+        if proposal != "model":
+            print("WARNING: use_importance_weight=False assumes q = p(y | theta, xi); use --proposal model.")
+    if gibbs_kl_model_predictive:
+        prop_tag += "_modelpred"
+        if proposal != "model":
+            print("WARNING: gibbs_kl_model_predictive draws y ~ p(y | xi) from the proposal model; use --proposal model.")
+        if not use_importance_weight:
+            print("NOTE: gibbs_kl_model_predictive ignores use_importance_weight.")
     numeric_level = getattr(logging, loglevel.upper(), None)
     if not isinstance(numeric_level, int):
         raise ValueError("Invalid log level: {}".format(loglevel))
@@ -352,6 +410,7 @@ def main(num_steps, num_parallel, experiment_name, typs, inference, seed, length
         mmds = []
         log_likelihoods = []
         max_eigs = []
+        extra_metrics = []
 
         # Loss function
         dsm = score_matching_location(w=w, obs_sd=observation_sd, b=b, m=m, a=alpha)
@@ -365,6 +424,8 @@ def main(num_steps, num_parallel, experiment_name, typs, inference, seed, length
             gen_loss_fn = dsm.negative_log_likelihood
         else:
             raise ValueError(f"Unknown loss function: {chosen_loss}. Choose from 'score-matching-weighted', 'score-matching-default', or 'neg-log'.")
+
+        outer_w = 1.0 if chosen_loss == "score-matching-weighted" else w
 
         # Generalised ELBO function for SVI, not used in the current implementation but kept for reference
         def generalised_elbo(model, guide, *args, num_particles=5, **kwargs):
@@ -384,7 +445,7 @@ def main(num_steps, num_parallel, experiment_name, typs, inference, seed, length
                 y_batch = y_data.unsqueeze(-1)
 
                 loss_terms = gen_loss_fn(x_data, y_batch, theta, model, predictive=pred_elbo_samples, tau=tau, c_squared=c_squared)
-                loss_sum = -w * loss_terms.sum()
+                loss_sum = -outer_w * loss_terms.sum()
 
                 # Compute the log probabilities of the model and guide, using loss_sum to replace the log likelihood
                 log_p_t = loss_sum + model_trace.log_prob_sum(site_filter=lambda name, site: site["type"] == "sample" and site["is_observed"] is False)  # remove obs
@@ -435,7 +496,8 @@ def main(num_steps, num_parallel, experiment_name, typs, inference, seed, length
             # X = 100*rexpand(torch.rand((num_parallel, num_acq)), 4)
             X = -4 + 8 * torch.rand((num_parallel, num_acquisition, 1, design_dim))
             # Ensures designs are the same (assuming seed is the same) no matter the loss function used for computing metrics (fairer comparison of results)
-            predictive_samples = compute_predictive_distribution(model, X, num_samples=1000).squeeze(-1).squeeze(-2).unsqueeze(-1)
+            latents = {}
+            predictive_samples = compute_predictive_distribution(model, X, num_samples=1000, latents_out=latents).squeeze(-1).squeeze(-2).unsqueeze(-1)
             true_values = true_model(lexpand(X, predictive_samples.shape[0])).squeeze(-1).squeeze(-2).unsqueeze(-1)
             print(predictive_samples.shape, true_values.shape)
 
@@ -449,6 +511,9 @@ def main(num_steps, num_parallel, experiment_name, typs, inference, seed, length
 
             log_likelihood_predictive = compute_mean_log_likelihood(true_values, model, X.squeeze(0), num_theta_samples=100)
             log_likelihoods.append(log_likelihood_predictive)
+            extra_metrics.append(all_metrics_aligned(latents, {"theta": true_theta}))
+            logging.info("Param RMSE {} \n Param Coverage {} \n Param Calibration Error {} \n Param SD {}".format(
+                extra_metrics[-1]["param_rmse"], extra_metrics[-1]["param_cov"], extra_metrics[-1]["param_cal"], extra_metrics[-1]["param_sd"]))
             #print(f"Mean log-likelihood between predictive distribution and true model: {log_likelihood_predictive}")
 
             logging.info("RMSE {} \n MMD {} \n Log Likelihood {}".format(
@@ -464,10 +529,17 @@ def main(num_steps, num_parallel, experiment_name, typs, inference, seed, length
                                         ], dim=1)
                     
                 elif typ == 'gibbs-nmc':
+                    if proposal == "model":
+                        proposal_model = model
+                    elif proposal == "student-t":
+                        proposal_model = make_location_model(empirical_prior, alpha, b, m, observation_sd, df=3)
+                    else:
+                        raise ValueError(f"Unknown proposal: {proposal}. Choose from 'model' or 'student-t'.")
                     def f(X):
-                        return torch.cat([gibbs_nmc_eig(model, X, 
+                        return torch.cat([gibbs_nmc_eig(proposal_model, X, 
                                                   lambda *args, **kwargs: gen_loss_fn(*args, model=model, predictive=predictive_samples, tau=tau, c_squared=c_squared, **kwargs), ["y"],
-                                                  ["theta"], N=N, M=M, w=w).unsqueeze(0)
+                                                  ["theta"], N=N, M=M, w=outer_w, use_importance_weight=use_importance_weight,
+                                                  gibbs_kl_model_predictive=gibbs_kl_model_predictive).unsqueeze(0)
                                         ], dim=1)
 
                 y = f(X)
@@ -481,7 +553,7 @@ def main(num_steps, num_parallel, experiment_name, typs, inference, seed, length
 
                 # GPBO
                 y = y.detach().clone()
-                kernel = gp.kernels.Matern52(input_dim=1, lengthscale=torch.tensor(lengthscale),
+                kernel = gp.kernels.Matern52(input_dim=design_dim, lengthscale=torch.tensor(lengthscale),
                                              variance=torch.tensor(variance)) # y.var(unbiased=True) torch.tensor(variance)
                 X = X.squeeze(-2).squeeze(0)
                 constraint = torch.distributions.constraints.interval(-4., 4.)
@@ -549,7 +621,7 @@ def main(num_steps, num_parallel, experiment_name, typs, inference, seed, length
             results['y'] = y
 
             pred_elbo_samples = compute_predictive_distribution(model, d_star_designs, num_samples=1000).squeeze(-1).squeeze(-2).unsqueeze(-1)
-            log_potential = make_log_potential(empirical_prior, d_star_designs, ys, pred_elbo_samples, tau, c_squared, model, gen_loss_fn, w)
+            log_potential = make_log_potential(empirical_prior, d_star_designs, ys, pred_elbo_samples, tau, c_squared, model, gen_loss_fn, outer_w)
             theta_init = dist.Normal(torch.zeros(num_parallel, 1, k, d), torch.ones(num_parallel, 1, k, d)).to_event(2).sample()
 
             nuts = NUTS(potential_fn=lambda params: -log_potential(params["theta"]))
@@ -590,7 +662,8 @@ def main(num_steps, num_parallel, experiment_name, typs, inference, seed, length
                 X = -4 + 8 * torch.rand((num_parallel, num_acquisition, 1, design_dim))
 
                 # Ensures designs are the same (assuming seed is the same) no matter the loss function used for computing metrics (fairer comparison of results)
-                predictive_samples = compute_predictive_distribution(model, X, num_samples=1000).squeeze(-1).squeeze(-2).unsqueeze(-1)
+                latents = {}
+                predictive_samples = compute_predictive_distribution(model, X, num_samples=1000, latents_out=latents).squeeze(-1).squeeze(-2).unsqueeze(-1)
                 true_values = true_model(lexpand(X, predictive_samples.shape[0])).squeeze(-1).squeeze(-2).unsqueeze(-1)
 
                 rmse_predictive = compute_rmse_predictive_vs_true(predictive_samples, true_values)
@@ -603,6 +676,9 @@ def main(num_steps, num_parallel, experiment_name, typs, inference, seed, length
 
                 log_likelihood_predictive = compute_mean_log_likelihood(true_values, model, X.squeeze(0), num_theta_samples=100)
                 log_likelihoods.append(log_likelihood_predictive)
+                extra_metrics.append(all_metrics_aligned(latents, {"theta": true_theta}))
+                logging.info("Param RMSE {} \n Param Coverage {} \n Param Calibration Error {} \n Param SD {}".format(
+                    extra_metrics[-1]["param_rmse"], extra_metrics[-1]["param_cov"], extra_metrics[-1]["param_cal"], extra_metrics[-1]["param_sd"]))
                 #print(f"Mean log-likelihood between predictive distribution and true model: {log_likelihood_predictive}")
 
                 logging.info("RMSE {} \n MMD {} \n Log Likelihood {}".format(
@@ -617,10 +693,10 @@ def main(num_steps, num_parallel, experiment_name, typs, inference, seed, length
             with open(results_file, 'ab') as f:
                 pickle.dump(results, f)
 
-        with open(f"_loc_find_results_{chosen_loss}_misspec_{misspecification}_N{N}_M{M}_assum_std{observation_sd}_w{round(w, 4)}_1.txt", "a") as file:
-            file.write(f"{seed};{rmses};{mmds};{log_likelihoods};{max_eigs};{final_elapsed}\n")
+        with open(f"_loc_find_results_{chosen_loss}_misspec_{misspecification}_N{N}_M{M}_assum_std{observation_sd}_w{round(w, 4)}{prop_tag}_1.txt", "a") as file:
+            file.write(f"{seed};{rmses};{mmds};{log_likelihoods};{max_eigs};{final_elapsed};{metric_columns(extra_metrics)}\n")
 
-        with open(f"_loc_find_results_{chosen_loss}_misspec_{misspecification}_N{N}_M{M}_assum_std{observation_sd}_w{round(w, 4)}_2.txt", "a") as file:
+        with open(f"_loc_find_results_{chosen_loss}_misspec_{misspecification}_N{N}_M{M}_assum_std{observation_sd}_w{round(w, 4)}{prop_tag}_2.txt", "a") as file:
             #eigs_list = [e.tolist() if hasattr(e, "tolist") else list(e) for e in eigs]
             #losses_list = [l.tolist() if hasattr(l, "tolist") else list(l) for l in losses]
             history_list = [(h[0].tolist() if hasattr(h[0], "tolist") else list(h[0]),
@@ -652,7 +728,8 @@ if __name__ == "__main__":
     parser.add_argument("--loglevel", default="info", type=str)
     parser.add_argument("--num-acquisition", default=100, type=int)
     parser.add_argument("--observation-sd", default=0.5, type=float)
-    parser.add_argument("--w", default=1.0, type=float, help="Learning rate for posterior")
+    parser.add_argument("--w", default="1.0", type=str, help="Learning rate for posterior, or 'default' for obs_sd/sqrt(2)")
+    parser.add_argument("--proposal", type=str, default="model", choices=["model", "student-t"], help="Proposal for y in the Gibbs EIG: 'model' (assumed Gaussian model) or 'student-t' (Student-t, df=3)")
     parser.add_argument("--N", type=int, default=10000, help="Number of samples for EIG estimation (N)")
     parser.add_argument("--M", type=int, default=100, help="Number of samples for EIG estimation (M)")
     parser.add_argument("--chosen-loss", default="neg-log", type=str,
@@ -666,8 +743,13 @@ if __name__ == "__main__":
     parser.add_argument("--b-use-expdecay", type=str2bool, default=False, help="Whether to use exponential decay for c or not")
     parser.add_argument("--b-expdecay-imq", default=0.0, type=float,
                         help="Smaller values of b lead to slow decreases in c per experiment/timestep.")
+    parser.add_argument("--importance-weight", type=str2bool, default=True,
+                        help="Use the importance weight in the Gibbs EIG.")
+    parser.add_argument("--gibbs-kl-model-predictive", type=str2bool, default=False,
+                        help="Use model-predictive p(y|xi) (inner Gibbs posterior via self-normalised weights over M prior draws).")
     parser.add_argument("--k", default=2, type=int, help="Number of objects K in environment")
     parser.add_argument("--d", default=2, type=int, help="Number of dimensions D in environment")
     args = parser.parse_args()
     main(args.T, 1, args.name, args.typs, args.inference, args.seed, args.lengthscale, args.variance, args.num_acquisition,
-         args.observation_sd, args.w, args.N, args.M, args.chosen_loss, args.misspecification, args.actual_observation_sd, args.c_imq, args.b_use_expdecay, args.b_expdecay_imq, args.k, args.d, args.loglevel)
+         args.observation_sd, args.w, args.N, args.M, args.chosen_loss, args.misspecification, args.actual_observation_sd, args.c_imq, args.b_use_expdecay, args.b_expdecay_imq, args.k, args.d, args.loglevel, proposal=args.proposal,
+         use_importance_weight=args.importance_weight, gibbs_kl_model_predictive=args.gibbs_kl_model_predictive)
