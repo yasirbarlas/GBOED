@@ -566,7 +566,7 @@ if __name__ == "__main__":
     parser.add_argument("--M", type=int, default=100, help="Number of samples for EIG estimation (M)")
     parser.add_argument("--noise_std", type=float, default=1.2, help="Standard deviation of the noise")
     parser.add_argument("--w", type=str, default="1.0", help="Gibbs weighting parameter, or 'default' for sigma/sqrt(2)")
-    parser.add_argument("--chosen_loss", type=str, default="score-matching-weighted", help="Chosen loss function, 'neg-log', 'score-matching-default', or 'score-matching-weighted'")
+    parser.add_argument("--chosen-loss", type=str, default="score-matching-weighted", help="Chosen loss function, 'neg-log', 'score-matching-default', or 'score-matching-weighted'")
     parser.add_argument("--misspecification", type=str, default="none", help="Type of model misspecification: 'none', 'outlier', 'laplace', or 'quadratic'")
     parser.add_argument("--inference", type=str, default="gibbs", help="Type of inference: 'bayesian' or 'gibbs'")
     parser.add_argument("--typs", type=str, default="gibbs-nmc", help="Type of design selection: 'nmc', 'gibbs-nmc', or 'random'")
