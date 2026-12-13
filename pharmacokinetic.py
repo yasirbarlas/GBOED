@@ -589,13 +589,6 @@ def main(num_steps, num_parallel, experiment_name, typs, inference, seed, length
 
             pred_elbo_samples = compute_predictive_distribution(model, d_star_designs, num_samples=1000).reshape(1000, 1, -1)
 
-            if inference == "bayesian":
-                elbo_loss = generalised_elbo
-            elif inference == "gibbs":
-                elbo_loss = generalised_elbo
-            else:
-                raise ValueError(f"Unknown inference type: {inference}. Choose from 'bayesian' or 'gibbs'.")
-
             conditioned_model = pyro.condition(original_model, {"y": ys})
             guide = lambda *args, **kwargs: elboguide(*args, **kwargs)
             svi = SVI(conditioned_model,
