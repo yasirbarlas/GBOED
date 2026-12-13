@@ -696,8 +696,7 @@ if __name__ == "__main__":
     parser.add_argument("--proposal", type=str, default="model", choices=["model", "student-t"], help="Proposal for y in the Gibbs EIG: 'model' (assumed censored sigmoid-normal) or 'student-t' (censored sigmoid-Student-t, df=3)")
     parser.add_argument("--N", type=int, default=10000, help="Number of samples for EIG estimation (N)")
     parser.add_argument("--M", type=int, default=100, help="Number of samples for EIG estimation (M)")
-    parser.add_argument("--chosen-loss", default="neg-log", type=str,
-                        help="Choose from 'score-matching-weighted' or 'score-matching-default'.")
+    parser.add_argument("--chosen-loss", default="neg-log", type=str, help="Only 'neg-log' works for this problem.")
     parser.add_argument("--misspecification", default="none", type=str,
                         help="Choose from 'none', 'outlier', or 'error-dist'.")
     parser.add_argument("--actual-observation-sd", default=0.005, type=float)
