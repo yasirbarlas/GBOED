@@ -3,9 +3,10 @@ from torch.distributions import constraints
 from torch.distributions.transforms import SigmoidTransform
 from torch.distributions.utils import broadcast_all
 
-from pyro.distributions import TorchDistribution, Normal, TransformedDistribution
+from pyro.distributions import TorchDistribution, Normal, StudentT, TransformedDistribution
 from pyro.distributions.score_parts import ScoreParts
 
+import math
 import numbers
 
 def torch_isnan(x):
@@ -29,13 +30,22 @@ def is_bad(a):
     return torch_isnan(a) or torch_isinf(a)
 
 
+class StudentTCDF(StudentT):
+    def cdf(self, value):
+        if (self.df != 3.0).any():
+            raise NotImplementedError("closed-form cdf only implemented for df=3")
+        t = (value - self.loc) / self.scale
+        s3 = 3.0 ** 0.5
+        return 0.5 + (t / (s3 * (1 + t ** 2 / 3)) + torch.atan(t / s3)) / math.pi
+
+
 class CensoredSigmoidNormal(TorchDistribution):
 
     arg_constraints = {"loc": constraints.real, "scale": constraints.real, "upper_lim": constraints.real, "lower_lim": constraints.real}
 
-    def __init__(self, loc, scale, upper_lim, lower_lim, validate_args=None):
+    def __init__(self, loc, scale, upper_lim, lower_lim, df=None, validate_args=None):
         self.loc, self.scale = broadcast_all(loc, scale)
-        normal = Normal(self.loc, self.scale, validate_args=validate_args)
+        normal = Normal(self.loc, self.scale, validate_args=validate_args) if df is None else StudentTCDF(df, self.loc, self.scale, validate_args=validate_args)
         self.transform = SigmoidTransform()
         self.base_dist = TransformedDistribution(normal, [self.transform])
         # Log-prob only computed correctly for univariate base distribution
